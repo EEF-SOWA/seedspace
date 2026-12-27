@@ -10,126 +10,181 @@ use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(test)]
+mod snapshot;
+
 const BG: Color32 = Color32::from_rgb(0x0e, 0x10, 0x14);
 const PANEL: Color32 = Color32::from_rgb(0x17, 0x1a, 0x21);
-const EDGE: Color32 = Color32::from_rgb(0x2a, 0x2f, 0x3a);
-const TEXT: Color32 = Color32::from_rgb(0xd8, 0xdd, 0xe6);
-const TEXT_DIM: Color32 = Color32::from_rgb(0x7a, 0x82, 0x91);
+const CONTROL: Color32 = Color32::from_rgb(0x21, 0x25, 0x2e);
+const EDGE: Color32 = Color32::from_rgb(0x34, 0x3a, 0x47);
+const TEXT: Color32 = Color32::from_rgb(0xe2, 0xe6, 0xee);
+const TEXT_DIM: Color32 = Color32::from_rgb(0x98, 0xa1, 0xb0);
 const ACCENT: Color32 = Color32::from_rgb(0x5f, 0xd3, 0xb0);
+// Amber always means Dice: the button, the range rings and the locks
 const RANGE: Color32 = Color32::from_rgb(0xe0, 0xa8, 0x5a);
-const RANGE_LOCKED: Color32 = Color32::from_rgb(0x5a, 0x4e, 0x3c);
+const RANGE_IDLE: Color32 = Color32::from_rgb(0x8f, 0x70, 0x44);
+const RANGE_LOCKED: Color32 = Color32::from_rgb(0x46, 0x40, 0x38);
 const PRISM: Color32 = Color32::from_rgb(0xb4, 0x8c, 0xff);
 const REVERSE: Color32 = Color32::from_rgb(0xff, 0x6f, 0x91);
 const FREEZE: Color32 = Color32::from_rgb(0x7f, 0xc8, 0xff);
 // Space Map line colors: lightly damped (long, bright) to heavily damped (short, dark)
-const LINE_BRIGHT: Color32 = Color32::from_rgb(0xf2, 0xe6, 0x9a);
-const LINE_DARK: Color32 = Color32::from_rgb(0x3a, 0x5a, 0x9a);
+const LINE_BRIGHT: Color32 = Color32::from_rgb(0xf6, 0xe2, 0x86);
+const LINE_MID: Color32 = Color32::from_rgb(0x9c, 0xc6, 0xc4);
+const LINE_DARK: Color32 = Color32::from_rgb(0x50, 0x78, 0xc4);
+
+// Type scale
+const CAPTION: f32 = 10.5;
+const LABEL: f32 = 11.5;
+const BODY: f32 = 13.0;
+const VALUE: f32 = 20.0;
+const TITLE: f32 = 24.0;
+
+/// One knob size: radii around the dial center, and offsets from the top of its cell.
+struct Dial {
+    cap: f32,
+    arc: f32,
+    dice: f32,
+    handle: f32,
+    /// Side of the square that grabs a dice handle or the lock.
+    grab: f32,
+    label_y: f32,
+    center_y: f32,
+    lock_y: f32,
+    value_y: f32,
+    label: f32,
+    value: f32,
+}
+
+const HERO: Dial = Dial {
+    cap: 26.0,
+    arc: 32.0,
+    dice: 41.0,
+    handle: 4.0,
+    grab: 24.0,
+    label_y: 14.0,
+    center_y: 70.0,
+    lock_y: 108.0,
+    value_y: 133.0,
+    label: BODY,
+    value: VALUE,
+};
+const SMALL: Dial = Dial {
+    cap: 14.0,
+    arc: 19.0,
+    dice: 26.0,
+    handle: 3.0,
+    grab: 18.0,
+    label_y: 32.0,
+    center_y: 70.0,
+    lock_y: 96.0,
+    value_y: 115.0,
+    label: LABEL,
+    value: BODY,
+};
 
 const KNOB_START: f32 = 0.75 * PI;
 const KNOB_SWEEP: f32 = 1.5 * PI;
-const HINT: &str = "Drag ↕ · Shift = fine · Double-click = reset · Amber handles = dice range";
+const HINT: &str = "Drag ↕ or arrow keys · Shift = fine · Double-click = reset\nAmber handles = dice range";
 
 pub(crate) fn create(params: Arc<SeedspaceParams>) -> Option<Box<dyn Editor>> {
     create_egui_editor(
         params.editor_state.clone(),
         (),
-        |ctx, _| {
-            let mut visuals = egui::Visuals::dark();
-            visuals.panel_fill = BG;
-            visuals.override_text_color = Some(TEXT);
-            ctx.set_visuals(visuals);
-            // egui's default proportional font is a Light weight that reads poorly at small sizes
-            let mut fonts = egui::FontDefinitions::default();
-            for (name, bytes) in [
-                (
-                    "noto",
-                    &include_bytes!("../assets/fonts/NotoSans-Regular.ttf")[..],
-                ),
-                (
-                    "noto-bold",
-                    &include_bytes!("../assets/fonts/NotoSans-Bold.ttf")[..],
-                ),
-            ] {
-                fonts
-                    .font_data
-                    .insert(name.into(), Arc::new(egui::FontData::from_static(bytes)));
-            }
-            fonts
-                .families
-                .entry(FontFamily::Proportional)
-                .or_default()
-                .insert(0, "noto".into());
-            let fallback = fonts.families[&FontFamily::Proportional].clone();
-            fonts.families.insert(
-                FontFamily::Name("bold".into()),
-                [vec!["noto-bold".into()], fallback].concat(),
-            );
-            ctx.set_fonts(fonts);
-        },
-        move |ctx, setter, _| {
-            egui::CentralPanel::default()
-                .frame(egui::Frame::default().fill(BG).inner_margin(0))
-                .show(ctx, |ui| draw(ui, &params, setter));
-        },
+        |ctx, _| setup_style(ctx),
+        move |ctx, setter, _| show(ctx, &params, setter),
     )
 }
 
+fn setup_style(ctx: &egui::Context) {
+    let mut visuals = egui::Visuals::dark();
+    visuals.panel_fill = BG;
+    visuals.override_text_color = Some(TEXT);
+    let radius = egui::CornerRadius::same(4);
+    visuals.window_fill = PANEL;
+    visuals.window_stroke = Stroke::new(1.0_f32, EDGE);
+    visuals.selection.bg_fill = EDGE;
+    visuals.selection.stroke = Stroke::new(1.0_f32, TEXT);
+    let w = &mut visuals.widgets;
+    // egui draws a focused widget as active, so its outline is also the focus ring
+    for (state, fill, edge) in [
+        (&mut w.inactive, CONTROL, EDGE),
+        (&mut w.hovered, CONTROL, TEXT_DIM),
+        (&mut w.active, CONTROL, TEXT),
+        (&mut w.open, CONTROL, TEXT_DIM),
+    ] {
+        state.bg_fill = fill;
+        state.weak_bg_fill = fill;
+        state.bg_stroke = Stroke::new(1.0_f32, edge);
+        state.fg_stroke = Stroke::new(1.0_f32, TEXT);
+        state.corner_radius = radius;
+        state.expansion = 0.0;
+    }
+    ctx.set_visuals(visuals);
+    ctx.style_mut(|s| {
+        s.spacing.button_padding = vec2(12.0, 9.0);
+        s.spacing.item_spacing = vec2(8.0, 0.0);
+        s.text_styles
+            .insert(egui::TextStyle::Button, FontId::proportional(BODY));
+        s.text_styles
+            .insert(egui::TextStyle::Body, FontId::proportional(BODY));
+    });
+    // egui's default proportional font is a Light weight that reads poorly at small sizes
+    let mut fonts = egui::FontDefinitions::default();
+    for (name, bytes) in [
+        (
+            "noto",
+            &include_bytes!("../assets/fonts/NotoSans-Regular.ttf")[..],
+        ),
+        (
+            "noto-bold",
+            &include_bytes!("../assets/fonts/NotoSans-Bold.ttf")[..],
+        ),
+    ] {
+        fonts
+            .font_data
+            .insert(name.into(), Arc::new(egui::FontData::from_static(bytes)));
+    }
+    fonts
+        .families
+        .entry(FontFamily::Proportional)
+        .or_default()
+        .insert(0, "noto".into());
+    let fallback = fonts.families[&FontFamily::Proportional].clone();
+    fonts.families.insert(
+        FontFamily::Name("bold".into()),
+        [vec!["noto-bold".into()], fallback].concat(),
+    );
+    ctx.set_fonts(fonts);
+}
+
+fn show(ctx: &egui::Context, p: &SeedspaceParams, setter: &ParamSetter) {
+    egui::CentralPanel::default()
+        .frame(egui::Frame::default().fill(BG).inner_margin(0))
+        .show(ctx, |ui| draw(ui, p, setter));
+}
+
 fn draw(ui: &mut Ui, p: &SeedspaceParams, setter: &ParamSetter) {
-    let full = ui.max_rect();
-    let o = full.min;
+    let o = ui.max_rect().min;
     let at = |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(o + vec2(x, y), vec2(w, h));
+    let painter = ui.painter().clone();
 
     // Header
-    let painter = ui.painter().clone();
     painter.line_segment(
-        [o + vec2(0.0, 56.0), o + vec2(full.width(), 56.0)],
+        [o + vec2(0.0, 56.0), o + vec2(ui.max_rect().width(), 56.0)],
         Stroke::new(1.0_f32, EDGE),
     );
     painter.text(
-        o + vec2(20.0, 28.0),
+        o + vec2(16.0, 28.0),
         Align2::LEFT_CENTER,
         "SEEDSPACE",
-        bold(20.0),
+        bold(VALUE),
         TEXT,
     );
-    if toggle(
-        ui,
-        at(180.0, 14.0, 76.0, 28.0),
-        "dice",
-        "DICE",
-        true,
-        ACCENT,
-    ) {
-        dice(p, setter);
-    }
-    let seed = p.seed.unmodulated_plain_value();
-    for (x, step) in [(266.0, -1), (392.0, 1)] {
-        let rect = at(x, 16.0, 20.0, 24.0);
-        if toggle(ui, rect, &format!("seed{step}"), "", false, ACCENT) {
-            setter.begin_set_parameter(&p.seed);
-            setter.set_parameter(&p.seed, step_seed(seed, step));
-            setter.end_set_parameter(&p.seed);
-        }
-        let c = rect.center();
-        let d = step as f32 * 4.0;
-        painter.add(Shape::convex_polygon(
-            vec![c + vec2(d, 0.0), c + vec2(-d, -5.0), c + vec2(-d, 5.0)],
-            TEXT_DIM,
-            Stroke::NONE,
-        ));
-    }
-    painter.text(
-        o + vec2(334.0, 28.0),
-        Align2::CENTER_CENTER,
-        format!("SEED {seed:04}"),
-        FontId::monospace(16.0),
-        TEXT,
-    );
-    lock_toggle(ui, o + vec2(430.0, 28.0), "seed", p);
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at(470.0, 16.0, 190.0, 24.0)));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at(292.0, 10.0, 200.0, 36.0)));
     egui::ComboBox::from_id_salt("preset")
-        .width(180.0)
-        .selected_text("PRESETS")
+        .width(200.0)
+        .height(424.0)
+        .selected_text("Presets")
         .show_ui(&mut child, |ui| {
             for (i, (name, _)) in PRESETS.iter().enumerate() {
                 if ui.selectable_label(false, *name).clicked() {
@@ -137,28 +192,19 @@ fn draw(ui: &mut Ui, p: &SeedspaceParams, setter: &ParamSetter) {
                 }
             }
         });
-    if toggle(
-        ui,
-        at(full.width() - 116.0, 14.0, 96.0, 28.0),
-        "freeze",
-        "FREEZE",
-        p.freeze.value(),
-        FREEZE,
-    ) {
+    let freeze = p.freeze.value();
+    if button(ui, at(736.0, 10.0, 108.0, 36.0), "freeze", "FREEZE", freeze, FREEZE)
+        .on_hover_text("Holds the tail and shuts the input out")
+        .clicked()
+    {
         flip(setter, &p.freeze);
     }
 
-    // Each row: a 16 px title strip, then a 124 px card
-    let card = |x: f32, row: usize, w: f32, title: &str| {
-        let rect = at(x, 80.0 + row as f32 * 148.0, w, 124.0);
-        heading(&painter, rect.min + vec2(4.0, -9.0), title);
-        painter.rect_filled(rect, 6.0_f32, PANEL);
-        painter.rect_stroke(
-            rect,
-            6.0_f32,
-            Stroke::new(1.0_f32, EDGE),
-            StrokeKind::Inside,
-        );
+    seed_panel(ui, at(16.0, 72.0, 264.0, 432.0), p, setter);
+
+    let card = |rect: Rect, title: &str| {
+        panel(&painter, rect);
+        heading(&painter, rect.min + vec2(12.0, 14.0), title);
         rect
     };
     let cell = |card: Rect, n: usize, i: usize| {
@@ -166,45 +212,32 @@ fn draw(ui: &mut Ui, p: &SeedspaceParams, setter: &ParamSetter) {
         Rect::from_min_size(card.min + vec2(w * i as f32, 0.0), vec2(w, card.height()))
     };
 
-    let map = at(16.0, 80.0, 264.0, 420.0);
-    heading(&painter, map.min + vec2(4.0, -9.0), "SPACE MAP");
-    space_map(ui, map, p);
+    let hero = at(292.0, 72.0, 408.0, 152.0);
+    panel(&painter, hero);
+    knob(ui, cell(hero, 3, 0), &HERO, "size", &p.size, setter, p);
+    knob(ui, cell(hero, 3, 1), &HERO, "decay", &p.decay, setter, p);
+    knob(ui, cell(hero, 3, 2), &HERO, "mix", &p.mix, setter, p);
 
-    let space = card(296.0, 0, 548.0, "SPACE");
-    knob(ui, cell(space, 6, 0), "size", &p.size, setter, p);
-    knob(ui, cell(space, 6, 1), "decay", &p.decay, setter, p);
-    knob(ui, cell(space, 6, 2), "diffuse", &p.diffuse, setter, p);
-    knob(ui, cell(space, 6, 3), "tone", &p.tone, setter, p);
-    knob(ui, cell(space, 6, 4), "low_cut", &p.low_cut, setter, p);
-    knob(ui, cell(space, 6, 5), "width", &p.width, setter, p);
-    let random = card(296.0, 1, 360.0, "RANDOM");
-    knob(ui, cell(random, 4, 0), "geometry", &p.geometry, setter, p);
-    knob(ui, cell(random, 4, 1), "material", &p.material, setter, p);
-    knob(ui, cell(random, 4, 2), "motion", &p.motion, setter, p);
-    knob(ui, cell(random, 4, 3), "scatter", &p.scatter, setter, p);
-    let output = card(664.0, 1, 180.0, "OUTPUT");
-    knob(ui, cell(output, 2, 0), "mix", &p.mix, setter, p);
-    knob(ui, cell(output, 2, 1), "out", &p.out, setter, p);
-    let sound = card(296.0, 2, 450.0, "SOUND");
-    knob(ui, cell(sound, 5, 0), "prism", &p.prism, setter, p);
-    knob(ui, cell(sound, 5, 1), "shimmer", &p.shimmer, setter, p);
-    knob(ui, cell(sound, 5, 2), "tune", &p.tune, setter, p);
-    knob(ui, cell(sound, 5, 3), "key", &p.key, setter, p);
-    knob(ui, cell(sound, 5, 4), "bloom", &p.bloom, setter, p);
-    let time = card(754.0, 2, 90.0, "TIME");
-
-    let sync_rect = Rect::from_min_size(time.min + vec2(10.0, 30.0), vec2(70.0, 28.0));
-    if toggle(ui, sync_rect, "sync", "SYNC", p.sync.value(), ACCENT) {
+    let time = card(at(712.0, 72.0, 132.0, 152.0), "TIME");
+    let sync = p.sync.value();
+    let sync_rect = Rect::from_min_size(time.min + vec2(12.0, 32.0), vec2(108.0, 40.0));
+    if button(ui, sync_rect, "sync", "SYNC", sync, ACCENT)
+        .on_hover_text("Size follows the host tempo")
+        .clicked()
+    {
         flip(setter, &p.sync);
     }
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(
         sync_rect.left_bottom() + vec2(0.0, 12.0),
-        vec2(70.0, 28.0),
+        vec2(108.0, 36.0),
     )));
     let current = p.division.value().to_index();
     egui::ComboBox::from_id_salt("division")
-        .width(70.0)
-        .selected_text(Division::variants()[current])
+        .width(108.0)
+        .height(400.0)
+        .selected_text(
+            egui::RichText::new(Division::variants()[current]).color(if sync { TEXT } else { TEXT_DIM }),
+        )
         .show_ui(&mut child, |ui| {
             for (i, name) in Division::variants().iter().enumerate() {
                 if ui.selectable_label(i == current, *name).clicked() {
@@ -214,6 +247,93 @@ fn draw(ui: &mut Ui, p: &SeedspaceParams, setter: &ParamSetter) {
                 }
             }
         });
+
+    let space = card(at(292.0, 236.0, 270.0, 128.0), "SPACE");
+    knob(ui, cell(space, 4, 0), &SMALL, "diffuse", &p.diffuse, setter, p);
+    knob(ui, cell(space, 4, 1), &SMALL, "tone", &p.tone, setter, p);
+    knob(ui, cell(space, 4, 2), &SMALL, "low_cut", &p.low_cut, setter, p);
+    knob(ui, cell(space, 4, 3), &SMALL, "width", &p.width, setter, p);
+    let random = card(at(574.0, 236.0, 270.0, 128.0), "RANDOM");
+    knob(ui, cell(random, 4, 0), &SMALL, "geometry", &p.geometry, setter, p);
+    knob(ui, cell(random, 4, 1), &SMALL, "material", &p.material, setter, p);
+    knob(ui, cell(random, 4, 2), &SMALL, "motion", &p.motion, setter, p);
+    knob(ui, cell(random, 4, 3), &SMALL, "scatter", &p.scatter, setter, p);
+    let sound = card(at(292.0, 376.0, 452.0, 128.0), "SOUND");
+    knob(ui, cell(sound, 5, 0), &SMALL, "prism", &p.prism, setter, p);
+    knob(ui, cell(sound, 5, 1), &SMALL, "shimmer", &p.shimmer, setter, p);
+    knob(ui, cell(sound, 5, 2), &SMALL, "tune", &p.tune, setter, p);
+    knob(ui, cell(sound, 5, 3), &SMALL, "key", &p.key, setter, p);
+    knob(ui, cell(sound, 5, 4), &SMALL, "bloom", &p.bloom, setter, p);
+    let output = card(at(756.0, 376.0, 88.0, 128.0), "OUTPUT");
+    knob(ui, cell(output, 1, 0), &SMALL, "out", &p.out, setter, p);
+}
+
+/// The hero: the seed, the space it draws, and Dice.
+fn seed_panel(ui: &mut Ui, rect: Rect, p: &SeedspaceParams, setter: &ParamSetter) {
+    let painter = ui.painter().clone();
+    let at = |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(rect.min + vec2(x, y), vec2(w, h));
+    panel(&painter, rect);
+    heading(&painter, rect.min + vec2(12.0, 14.0), "SEED");
+
+    let seed = p.seed.unmodulated_plain_value();
+    for (x, step) in [(64.0, -1), (168.0, 1)] {
+        let hit = at(x, 24.0, 32.0, 32.0);
+        if button(ui, hit, &format!("seed{step}"), "", false, ACCENT)
+            .on_hover_text(if step < 0 { "Previous seed" } else { "Next seed" })
+            .clicked()
+        {
+            setter.begin_set_parameter(&p.seed);
+            setter.set_parameter(&p.seed, step_seed(seed, step));
+            setter.end_set_parameter(&p.seed);
+        }
+        let c = hit.center();
+        let d = step as f32 * 4.0;
+        painter.add(Shape::convex_polygon(
+            vec![c + vec2(d, 0.0), c + vec2(-d, -5.0), c + vec2(-d, 5.0)],
+            TEXT,
+            Stroke::NONE,
+        ));
+    }
+    painter.text(
+        at(96.0, 24.0, 72.0, 32.0).center(),
+        Align2::CENTER_CENTER,
+        format!("{seed:04}"),
+        FontId::monospace(TITLE),
+        TEXT,
+    );
+    lock_toggle(ui, at(220.0, 24.0, 32.0, 32.0), "seed", p);
+
+    space_map(ui, at(0.0, 64.0, 264.0, 296.0), p);
+
+    let hit = at(12.0, 372.0, 240.0, 48.0);
+    let roll = button(ui, hit, "dice", "", false, RANGE)
+        .on_hover_text("Rolls the seed and every unlocked knob inside its amber range");
+    if roll.clicked() {
+        dice(p, setter);
+    }
+    let ink = if roll.is_pointer_button_down_on() { BG } else { RANGE };
+    let die = Rect::from_center_size(hit.center() - vec2(28.0, 0.0), vec2(20.0, 20.0));
+    painter.rect_stroke(die, 4.0_f32, Stroke::new(2.0_f32, ink), StrokeKind::Inside);
+    for (x, y) in [(-4.0, -4.0), (4.0, -4.0), (0.0, 0.0), (-4.0, 4.0), (4.0, 4.0)] {
+        painter.circle_filled(die.center() + vec2(x, y), 1.5, ink);
+    }
+    painter.text(
+        die.right_center() + vec2(12.0, 0.0),
+        Align2::LEFT_CENTER,
+        "DICE",
+        bold(BODY),
+        ink,
+    );
+}
+
+fn panel(painter: &egui::Painter, rect: Rect) {
+    painter.rect(
+        rect,
+        8.0_f32,
+        PANEL,
+        Stroke::new(1.0_f32, EDGE),
+        StrokeKind::Inside,
+    );
 }
 
 fn bold(size: f32) -> FontId {
@@ -223,7 +343,7 @@ fn bold(size: f32) -> FontId {
 /// Letter-spaced section title, left-center anchored.
 fn heading(painter: &egui::Painter, pos: Pos2, text: &str) {
     let format = egui::TextFormat {
-        font_id: bold(11.0),
+        font_id: bold(CAPTION),
         color: TEXT_DIM,
         extra_letter_spacing: 1.2,
         ..Default::default()
@@ -239,16 +359,12 @@ fn step_seed(seed: i32, step: i32) -> i32 {
     (seed + step).rem_euclid(10_000)
 }
 
+/// Each spoke is one delay line: length is its time, angle its pan, color its damping.
 fn space_map(ui: &mut Ui, rect: Rect, p: &SeedspaceParams) {
-    let painter = ui.painter();
-    painter.rect_filled(rect, 6.0_f32, PANEL);
-    painter.rect_stroke(
-        rect,
-        6.0_f32,
-        Stroke::new(1.0_f32, EDGE),
-        StrokeKind::Inside,
+    ui.interact(rect, Id::new("map"), Sense::hover()).on_hover_text(
+        "Eight echo paths drawn by the seed\nLength = delay time · Angle = left to right · Yellow lasts longer, blue dies sooner",
     );
-
+    let painter = ui.painter();
     let dna = SpaceDna::from_seed(p.seed.unmodulated_plain_value() as u32);
     let ms = dna.line_ms(
         p.size.unmodulated_plain_value(),
@@ -257,73 +373,98 @@ fn space_map(ui: &mut Ui, rect: Rect, p: &SeedspaceParams) {
     );
     // Normalized to the longest line: against the 2 s maximum a 120 ms space would be a dot
     let longest = ms.iter().copied().fold(f32::EPSILON, f32::max);
-    let center = rect.center() + vec2(0.0, -10.0);
-    let radius = 110.0;
+    let radius = 112.0;
+    let center = pos2(rect.center().x, rect.min.y + 8.0 + radius);
     let material = p.material.unmodulated_plain_value();
     let prism = p.prism.unmodulated_plain_value();
+    let frozen = p.freeze.value();
 
-    painter.circle_stroke(center, radius, Stroke::new(1.0_f32, EDGE));
-    let mut tips: Vec<(f32, Pos2)> = (0..LINES)
+    for share in [0.25, 0.5, 0.75] {
+        painter.circle_stroke(
+            center,
+            radius * share,
+            Stroke::new(1.0_f32, EDGE.gamma_multiply(0.6)),
+        );
+    }
+    painter.circle_stroke(
+        center,
+        radius,
+        if frozen {
+            Stroke::new(2.0_f32, FREEZE)
+        } else {
+            Stroke::new(1.0_f32, EDGE)
+        },
+    );
+    let mut tips: Vec<(f32, Pos2, Color32, Option<Color32>)> = (0..LINES)
         .map(|i| {
             // Pan -1..1 sweeps from lower left over the top to lower right
             let angle = -0.5 * PI + dna.pan[i] * 0.85 * PI;
-            (
-                angle,
-                center + vec2(angle.cos(), angle.sin()) * radius * ms[i] / longest,
-            )
-        })
-        .collect();
-    for (i, &(_, tip)) in tips.iter().enumerate() {
-        let darkness = ((material * dna.damp[i] + 1.0) * 0.5).clamp(0.0, 1.0);
-        let color = LINE_BRIGHT.lerp_to_gamma(LINE_DARK, darkness);
-        painter.line_segment([center, tip], Stroke::new(3.0_f32, color));
-        painter.circle_filled(tip, 4.0, color);
-        if dna.prism_entry[i] < prism {
-            let mark = if dna.prism_ratio[i] < 0.0 {
+            let darkness = (material * dna.damp[i]).clamp(-1.0, 1.0);
+            let end = if darkness < 0.0 { LINE_BRIGHT } else { LINE_DARK };
+            let mark = (dna.prism_entry[i] < prism).then_some(if dna.prism_ratio[i] < 0.0 {
                 REVERSE
             } else {
                 PRISM
-            };
+            });
+            (
+                angle,
+                center + vec2(angle.cos(), angle.sin()) * radius * ms[i] / longest,
+                LINE_MID.lerp_to_gamma(end, darkness.abs()),
+                mark,
+            )
+        })
+        .collect();
+    tips.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    // The outline is concave but star-shaped, so a fan around the center fills it
+    let mut fill = egui::Mesh::default();
+    fill.colored_vertex(center, LINE_MID.gamma_multiply(0.05));
+    for &(_, tip, color, _) in &tips {
+        fill.colored_vertex(tip, color.gamma_multiply(0.22));
+    }
+    for i in 0..LINES as u32 {
+        fill.add_triangle(0, i + 1, (i + 1) % LINES as u32 + 1);
+    }
+    painter.add(fill);
+    painter.add(Shape::closed_line(
+        tips.iter().map(|t| t.1).collect(),
+        Stroke::new(1.0_f32, TEXT_DIM.gamma_multiply(0.7)),
+    ));
+    for &(_, tip, color, mark) in &tips {
+        painter.line_segment([center, tip], Stroke::new(3.0_f32, color));
+        painter.circle_filled(tip, 4.0, color);
+        if let Some(mark) = mark {
             painter.circle_stroke(tip, 8.0, Stroke::new(2.0_f32, mark));
         }
     }
-    tips.sort_by(|a, b| a.0.total_cmp(&b.0));
-    painter.add(Shape::closed_line(
-        tips.iter().map(|t| t.1).collect(),
-        Stroke::new(1.0_f32, TEXT_DIM.gamma_multiply(0.6)),
-    ));
-    painter.circle_filled(center, 3.0, TEXT_DIM);
+    painter.circle_filled(center, 4.0, TEXT);
 
-    let legend_y = rect.max.y - 18.0;
-    let font = FontId::proportional(10.0);
-    painter.circle_stroke(
-        pos2(rect.min.x + 18.0, legend_y),
-        5.0,
-        Stroke::new(2.0_f32, PRISM),
-    );
-    painter.text(
-        pos2(rect.min.x + 28.0, legend_y),
-        Align2::LEFT_CENTER,
-        "PRISM",
-        font.clone(),
-        TEXT_DIM,
-    );
-    painter.circle_stroke(
-        pos2(rect.min.x + 86.0, legend_y),
-        5.0,
-        Stroke::new(2.0_f32, REVERSE),
-    );
-    painter.text(
-        pos2(rect.min.x + 96.0, legend_y),
-        Align2::LEFT_CENTER,
-        "REVERSE",
-        font.clone(),
-        TEXT_DIM,
-    );
+    let font = FontId::proportional(CAPTION);
+    if frozen {
+        painter.text(
+            center + vec2(0.0, radius + 16.0),
+            Align2::CENTER_CENTER,
+            "FROZEN",
+            bold(CAPTION),
+            FREEZE,
+        );
+    }
+    let legend_y = rect.max.y - 16.0;
+    for (x, color, name) in [(20.0, PRISM, "Prism"), (80.0, REVERSE, "Reverse")] {
+        let dot = pos2(rect.min.x + x, legend_y);
+        painter.circle_stroke(dot, 5.0, Stroke::new(2.0_f32, color));
+        painter.text(
+            dot + vec2(12.0, 0.0),
+            Align2::LEFT_CENTER,
+            name,
+            font.clone(),
+            TEXT_DIM,
+        );
+    }
     let length = if p.sync.value() {
         "SYNC".to_owned()
     } else {
-        format!("{:.0} ms", longest)
+        format!("Longest {longest:.0} ms")
     };
     painter.text(
         pos2(rect.max.x - 12.0, legend_y),
@@ -337,14 +478,16 @@ fn space_map(ui: &mut Ui, rect: Rect, p: &SeedspaceParams) {
 fn knob<P: Param>(
     ui: &mut Ui,
     cell: Rect,
+    dial: &Dial,
     id: &str,
     param: &P,
     setter: &ParamSetter,
     p: &SeedspaceParams,
 ) {
-    let center = cell.min + vec2(cell.width() * 0.5, 60.0);
+    let down = |y: f32| cell.min + vec2(cell.width() * 0.5, y);
+    let center = down(dial.center_y);
     let response = ui.interact(
-        Rect::from_center_size(center, vec2(48.0, 48.0)),
+        Rect::from_center_size(center, egui::Vec2::splat(dial.arc * 2.0 + 8.0)),
         Id::new(id),
         Sense::click_and_drag(),
     );
@@ -357,6 +500,7 @@ fn knob<P: Param>(
     // Tracked unsnapped: reading the param back would undo small moves on stepped params
     let drag_id = response.id.with("drag");
     if response.drag_started() {
+        response.request_focus();
         setter.begin_set_parameter(param);
         ui.memory_mut(|m| m.data.insert_temp(drag_id, param.unmodulated_normalized_value()));
     }
@@ -373,7 +517,9 @@ fn knob<P: Param>(
     }
     // baseview hosts don't always report double clicks, so also time consecutive clicks
     let mut double_clicked = response.double_clicked();
-    if response.clicked() {
+    // Not `clicked()`, which a Space or Enter on the focused knob also sets
+    if response.clicked_by(egui::PointerButton::Primary) {
+        response.request_focus();
         let now = ui.input(|i| i.time);
         let last: Option<f64> = ui.memory_mut(|m| {
             let last = m.data.get_temp(response.id);
@@ -395,6 +541,18 @@ fn knob<P: Param>(
         );
         setter.end_set_parameter(param);
     }
+    let steps = arrow_steps(ui, &response);
+    if steps != 0.0 {
+        let step = param
+            .step_count()
+            .map_or(0.01 * fine, |n| 1.0 / n as f32);
+        setter.begin_set_parameter(param);
+        setter.set_parameter_normalized(
+            param,
+            (param.unmodulated_normalized_value() + steps * step).clamp(0.0, 1.0),
+        );
+        setter.end_set_parameter(param);
+    }
     if double_clicked {
         setter.begin_set_parameter(param);
         setter.set_parameter(param, param.default_plain_value());
@@ -409,22 +567,47 @@ fn knob<P: Param>(
         center + vec2(a.cos(), a.sin()) * r
     };
     let mut changed = false;
-    for (end, value) in [("lo", &mut lo), ("hi", &mut hi)] {
-        let handle = ui.interact(
-            Rect::from_center_size(on_arc(*value, 32.0), vec2(20.0, 20.0)),
-            Id::new(id).with(end),
-            Sense::drag(),
-        );
+    let mut focused_handle = None;
+    for (is_lo, end) in [(true, "lo"), (false, "hi")] {
+        let cur = if is_lo { lo } else { hi };
+        let handle_id = Id::new(id).with(end);
+        let handle = ui
+            .interact(
+                Rect::from_center_size(on_arc(cur, dial.dice), egui::Vec2::splat(dial.grab))
+                    .intersect(cell),
+                handle_id,
+                Sense::drag(),
+            )
+            .on_hover_text("Dice range limit · Drag or arrow keys");
+        let anchor_id = handle_id.with("anchor");
+        if handle.drag_started() {
+            handle.request_focus();
+            let other = if is_lo { hi } else { lo };
+            ui.memory_mut(|m| m.data.insert_temp(anchor_id, other));
+        }
         if let Some(pos) = handle.interact_pointer_pos().filter(|_| handle.dragged()) {
-            *value = angle_to_norm(pos - center);
+            let anchor: f32 = ui
+                .memory(|m| m.data.get_temp(anchor_id))
+                .unwrap_or(if is_lo { hi } else { lo });
+            let moved = angle_to_norm(pos - center);
+            lo = moved.min(anchor);
+            hi = moved.max(anchor);
             changed = true;
+        }
+        let steps = arrow_steps(ui, &handle);
+        if steps != 0.0 {
+            if is_lo {
+                lo = (lo + steps * 0.01 * fine).clamp(0.0, hi);
+            } else {
+                hi = (hi + steps * 0.01 * fine).clamp(lo, 1.0);
+            }
+            changed = true;
+        }
+        if handle.has_focus() {
+            focused_handle = Some(if is_lo { lo } else { hi });
         }
     }
     if changed {
-        // Handles that cross swap roles, so overlapping ones can always pull apart
-        if lo > hi {
-            std::mem::swap(&mut lo, &mut hi);
-        }
         write_dice(p, id.to_string(), (lo, hi, locked));
     }
 
@@ -436,54 +619,113 @@ fn knob<P: Param>(
             .collect()
     };
     painter.text(
-        cell.min + vec2(cell.width() * 0.5, 16.0),
+        down(dial.label_y),
         Align2::CENTER_CENTER,
-        param.name().to_uppercase(),
-        bold(11.0),
-        TEXT_DIM,
+        param.name(),
+        bold(dial.label),
+        if dial.label > LABEL { TEXT } else { TEXT_DIM },
     );
-    let range_color = if locked { RANGE_LOCKED } else { RANGE };
+    let range_color = if locked {
+        RANGE_LOCKED
+    } else if ui.rect_contains_pointer(cell) || focused_handle.is_some() {
+        RANGE
+    } else {
+        RANGE_IDLE
+    };
     painter.add(Shape::line(
-        arc(lo, hi, 32.0),
-        Stroke::new(2.0_f32, range_color),
+        arc(lo, hi, dial.dice),
+        Stroke::new(1.5_f32, range_color),
     ));
     for t in [lo, hi] {
-        painter.circle_filled(on_arc(t, 32.0), 4.0, range_color);
+        painter.circle_filled(on_arc(t, dial.dice), dial.handle, range_color);
     }
+    if let Some(t) = focused_handle {
+        painter.circle_stroke(
+            on_arc(t, dial.dice),
+            dial.handle + 2.0,
+            Stroke::new(1.5_f32, TEXT),
+        );
+    }
+
     let norm = param.unmodulated_normalized_value();
-    painter.add(Shape::line(arc(0.0, 1.0, 23.0), Stroke::new(3.0_f32, EDGE)));
+    // Under Sync the tempo sets the length, so Size steps back and names the division instead
+    let synced = id == "size" && p.sync.value();
+    let live = if synced { TEXT_DIM } else { ACCENT };
+    let width = dial.arc * 0.125;
     painter.add(Shape::line(
-        arc(0.0, norm, 23.0),
-        Stroke::new(3.0_f32, ACCENT),
+        arc(0.0, 1.0, dial.arc),
+        Stroke::new(width, EDGE),
     ));
-    painter.circle_filled(center, 17.0, BG);
-    painter.circle_stroke(
-        center,
-        17.0,
-        Stroke::new(1.0_f32, if response.hovered() { TEXT_DIM } else { EDGE }),
+    painter.add(Shape::line(
+        arc(0.0, norm, dial.arc),
+        Stroke::new(width, live),
+    ));
+    painter.circle_filled(center, dial.cap, CONTROL);
+    let edge = if response.dragged() {
+        Stroke::new(1.5_f32, live)
+    } else if response.has_focus() {
+        Stroke::new(1.5_f32, TEXT)
+    } else if response.hovered() {
+        Stroke::new(1.0_f32, TEXT_DIM)
+    } else {
+        Stroke::new(1.0_f32, EDGE)
+    };
+    painter.circle_stroke(center, dial.cap, edge);
+    painter.line_segment(
+        [on_arc(norm, dial.cap * 0.3), on_arc(norm, dial.cap * 0.8)],
+        Stroke::new(2.0_f32, if synced { TEXT_DIM } else { TEXT }),
     );
-    painter.line_segment([center, on_arc(norm, 14.0)], Stroke::new(2.0_f32, TEXT));
     let value = param.normalized_value_to_string(norm, true);
+    let shown = if synced && !response.dragged() {
+        Division::variants()[p.division.value().to_index()]
+    } else {
+        &value
+    };
     painter.text(
-        cell.min + vec2(cell.width() * 0.5, 106.0),
+        down(dial.value_y),
         Align2::CENTER_CENTER,
-        &value,
-        FontId::proportional(13.0),
-        TEXT,
+        shown,
+        FontId::proportional(dial.value),
+        if synced { TEXT_DIM } else { TEXT },
     );
-    response.on_hover_text(format!("{} {value}\n{HINT}", param.name()));
+    // It would cover the readout during a drag
+    if !response.dragged() {
+        let note = if synced { " (Sync sets the length)" } else { "" };
+        response.on_hover_text(format!("{} {value}{note}\n{HINT}", param.name()));
+    }
 
     // In the arc's bottom gap: the only spot no dice handle can ever reach
-    lock_toggle(ui, center + vec2(0.0, 30.0), id, p);
+    let hit = Rect::from_center_size(down(dial.lock_y), egui::Vec2::splat(dial.grab));
+    lock_toggle(ui, hit, id, p);
 }
 
-/// Painted padlock centered at `center`; closed and amber when Dice skips `id`.
-fn lock_toggle(ui: &mut Ui, center: Pos2, id: &str, p: &SeedspaceParams) {
+/// Arrow presses on a focused widget: up and right count up, down and left count down.
+fn arrow_steps(ui: &Ui, response: &egui::Response) -> f32 {
+    if !response.has_focus() {
+        return 0.0;
+    }
+    // Otherwise egui spends the arrows on moving the focus
+    let filter = egui::EventFilter {
+        horizontal_arrows: true,
+        vertical_arrows: true,
+        ..Default::default()
+    };
+    ui.memory_mut(|m| m.set_focus_lock_filter(response.id, filter));
+    ui.input_mut(|i| {
+        let mut count = |key| i.count_and_consume_key(egui::Modifiers::NONE, key) as f32;
+        count(egui::Key::ArrowUp) + count(egui::Key::ArrowRight)
+            - count(egui::Key::ArrowDown)
+            - count(egui::Key::ArrowLeft)
+    })
+}
+
+/// Painted padlock centered in `hit`; closed and amber when Dice skips `id`.
+fn lock_toggle(ui: &mut Ui, hit: Rect, id: &str, p: &SeedspaceParams) {
     let decay_10s = p.decay.preview_normalized(10.0);
     let (lo, hi, locked) = entry(&read_dice(p), id, decay_10s);
     let response = ui
         .interact(
-            Rect::from_center_size(center, vec2(20.0, 20.0)),
+            hit,
             Id::new(id).with("lock"),
             Sense::click(),
         )
@@ -502,7 +744,11 @@ fn lock_toggle(ui: &mut Ui, center: Pos2, id: &str, p: &SeedspaceParams) {
     } else {
         TEXT_DIM
     };
+    let center = hit.center();
     let painter = ui.painter();
+    if response.has_focus() {
+        painter.rect_stroke(hit, 4.0_f32, Stroke::new(1.5_f32, TEXT), StrokeKind::Inside);
+    }
     let body = Rect::from_center_size(center + vec2(0.0, 2.5), vec2(10.0, 7.0));
     painter.rect_filled(body, 1.5_f32, color);
     // Open shackle floats above the body
@@ -518,32 +764,35 @@ fn lock_toggle(ui: &mut Ui, center: Pos2, id: &str, p: &SeedspaceParams) {
     painter.add(Shape::line(shackle, Stroke::new(1.5_f32, color)));
 }
 
-/// Painted button; returns true when clicked.
-fn toggle(ui: &mut Ui, rect: Rect, id: &str, label: &str, on: bool, color: Color32) -> bool {
+/// Painted button, filled with `color` while it is on or held down.
+fn button(ui: &mut Ui, rect: Rect, id: &str, label: &str, on: bool, color: Color32) -> egui::Response {
     let response = ui.interact(rect, Id::new(id), Sense::click());
     let painter = ui.painter();
-    let edge = if on {
-        color
+    let filled = on || response.is_pointer_button_down_on();
+    let edge = if response.has_focus() {
+        Stroke::new(2.0_f32, TEXT)
     } else if response.hovered() {
-        TEXT_DIM
+        Stroke::new(1.0_f32, if on { TEXT } else { TEXT_DIM })
     } else {
-        EDGE
+        Stroke::new(1.0_f32, if on { color } else { EDGE })
     };
-    painter.rect_filled(rect, 4.0_f32, if on { color } else { PANEL });
-    painter.rect_stroke(
+    painter.rect(
         rect,
         4.0_f32,
-        Stroke::new(1.0_f32, edge),
+        if filled { color } else { CONTROL },
+        edge,
         StrokeKind::Inside,
     );
-    painter.text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        label,
-        bold((rect.height() * 0.45).max(9.0)),
-        if on { BG } else { TEXT },
-    );
-    response.clicked()
+    if !label.is_empty() {
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            label,
+            bold(BODY),
+            if filled { BG } else { TEXT },
+        );
+    }
+    response
 }
 
 fn flip(setter: &ParamSetter, param: &BoolParam) {
