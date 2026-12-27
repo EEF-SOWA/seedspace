@@ -1,5 +1,7 @@
 # Seedspace
 
+**English** | [한국어](README.ko.md)
+
 Seed-driven reverb and delay by EON Audio, as a VST3 and CLAP plugin and a standalone app. A seed from
 0 to 9999 draws the hidden structure of a space: how long its eight echo paths are, where they sit
 in the stereo field, how fast each one darkens, and which pitch each one can shift to. The knobs then
