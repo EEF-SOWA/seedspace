@@ -236,7 +236,7 @@ impl Default for SeedspaceParams {
 
 impl Plugin for Seedspace {
     const NAME: &'static str = "Seedspace";
-    const VENDOR: &'static str = "sungha";
+    const VENDOR: &'static str = "EON Audio";
     const URL: &'static str = "";
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
