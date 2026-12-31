@@ -350,7 +350,7 @@ impl Plugin for Seedspace {
 }
 
 impl ClapPlugin for Seedspace {
-    const CLAP_ID: &'static str = "com.sungha.seedspace";
+    const CLAP_ID: &'static str = "audio.eon.seedspace";
     const CLAP_DESCRIPTION: Option<&'static str> =
         Some("Reverb and delay that draws its space from a seed");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
@@ -364,7 +364,7 @@ impl ClapPlugin for Seedspace {
 }
 
 impl Vst3Plugin for Seedspace {
-    const VST3_CLASS_ID: [u8; 16] = *b"SeedspaceSunghaV";
+    const VST3_CLASS_ID: [u8; 16] = *b"EonSeedspace0001";
     const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] = &[
         Vst3SubCategory::Fx,
         Vst3SubCategory::Delay,

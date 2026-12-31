@@ -27,5 +27,5 @@ done
 
 mkdir -p dist
 pkgbuild --root "$stage/root" --component-plist "$stage/components.plist" \
-    --identifier com.sungha.seedspace --version "$version" --install-location / \
+    --identifier audio.eon.seedspace --version "$version" --install-location / \
     "dist/Seedspace-$version.pkg"
